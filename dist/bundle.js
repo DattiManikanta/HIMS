@@ -540,6 +540,7 @@ const ROLES = [{
   label: 'Admin',
   icon: '🛡️',
   user: 'admin',
+  pass: 'atri',
   color: '#0284c7',
   desc: 'System Administrator'
 }, {
@@ -547,6 +548,7 @@ const ROLES = [{
   label: 'Doctor',
   icon: '🩺',
   user: 'dr.madam',
+  pass: 'admin',
   color: '#059669',
   desc: 'Consultant Physician'
 }, {
@@ -554,6 +556,7 @@ const ROLES = [{
   label: 'OPD Desk',
   icon: '📋',
   user: 'reception',
+  pass: 'admin',
   color: '#7c3aed',
   desc: 'OP Registration Desk'
 }, {
@@ -561,6 +564,7 @@ const ROLES = [{
   label: 'Pharmacy',
   icon: '💊',
   user: 'pharmacy',
+  pass: 'admin',
   color: '#ea580c',
   desc: 'Central Pharmacy'
 }];
@@ -568,36 +572,59 @@ function LoginPage({
   onLogin
 }) {
   const [selectedRole, setSelectedRole] = useState('admin');
-  const [username, setUsername] = useState('admin');
-  const [password, setPassword] = useState('admin');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showForgotMsg, setShowForgotMsg] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
   const selectRole = role => {
     if (!role) return;
     setSelectedRole(role.id);
-    setUsername(role.user);
-    setPassword('admin');
+    setErrorMsg('');
   };
-  const handleSubmit = e => {
+  const handleSubmit = async e => {
     if (e) e.preventDefault();
+    setErrorMsg('');
     setLoading(true);
-    const activeRoleObj = ROLES.find(r => r.id === selectedRole) || ROLES[0];
-    setTimeout(() => {
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          username: username.trim(),
+          password,
+          role: selectedRole
+        })
+      });
+      const data = await res.json().catch(() => ({}));
       setLoading(false);
+      if (!res.ok || !data.success || !data.user) {
+        setErrorMsg(data.message || 'Authentication failed. User not found in database.');
+        return;
+      }
+      const dbUser = data.user;
+      const activeRoleObj = ROLES.find(r => r.id === dbUser.role) || ROLES.find(r => r.id === selectedRole) || ROLES[0];
       onLogin({
-        id: `HIMS-${activeRoleObj.id.toUpperCase()}-01`,
-        role: activeRoleObj.id,
-        roleName: activeRoleObj.desc,
+        id: dbUser.id || `HIMS-${activeRoleObj.id.toUpperCase()}-01`,
+        username: dbUser.username || username.trim(),
+        role: dbUser.role || activeRoleObj.id,
+        roleName: dbUser.roleName || activeRoleObj.desc,
         badgeColor: activeRoleObj.color,
         icon: activeRoleObj.icon,
-        name: username || 'Administrator',
-        qualification: activeRoleObj.desc,
-        department: 'INDUS HEALTH CITY HIMS',
+        name: dbUser.name || username.trim() || 'Administrator',
+        qualification: dbUser.roleName || activeRoleObj.desc,
+        department: dbUser.department || 'INDUS HEALTH CITY HIMS',
         initialTab: 'overview',
-        email: `${activeRoleObj.id}@healthcity.com`
+        email: dbUser.email || `${activeRoleObj.id}@healthcity.com`,
+        authSource: data.source || 'database'
       });
-    }, 400);
+    } catch (err) {
+      setLoading(false);
+      setErrorMsg('Unable to reach authentication server. Please ensure the backend is running.');
+    }
   };
   return /*#__PURE__*/React.createElement("div", {
     className: "atri-login-screen"
@@ -681,7 +708,10 @@ function LoginPage({
   }, "\uD83D\uDC64"), /*#__PURE__*/React.createElement("input", {
     type: "text",
     value: username,
-    onChange: e => setUsername(e.target.value),
+    onChange: e => {
+      setUsername(e.target.value);
+      setErrorMsg('');
+    },
     placeholder: "Username or Email",
     className: "atri-field",
     autoComplete: "off",
@@ -696,7 +726,10 @@ function LoginPage({
   }, "\uD83D\uDD12"), /*#__PURE__*/React.createElement("input", {
     type: showPassword ? 'text' : 'password',
     value: password,
-    onChange: e => setPassword(e.target.value),
+    onChange: e => {
+      setPassword(e.target.value);
+      setErrorMsg('');
+    },
     placeholder: "Password",
     className: "atri-field",
     autoComplete: "off",
@@ -714,7 +747,20 @@ function LoginPage({
     onClick: () => setShowForgotMsg(!showForgotMsg)
   }, "Forgot Password ?")), showForgotMsg && /*#__PURE__*/React.createElement("div", {
     className: "atri-forgot-popover"
-  }, /*#__PURE__*/React.createElement("span", null, "Contact IT Support: ", /*#__PURE__*/React.createElement("strong", null, "+91 7995881582"), " or ", /*#__PURE__*/React.createElement("strong", null, "info@atribiz.com"))), /*#__PURE__*/React.createElement("div", {
+  }, /*#__PURE__*/React.createElement("span", null, "Contact IT Support: ", /*#__PURE__*/React.createElement("strong", null, "+91 7995881582"), " or ", /*#__PURE__*/React.createElement("strong", null, "info@atribiz.com"))), errorMsg && /*#__PURE__*/React.createElement("div", {
+    role: "alert",
+    style: {
+      background: '#fef2f2',
+      border: '1px solid #fecaca',
+      color: '#b91c1c',
+      borderRadius: '8px',
+      padding: '8px 12px',
+      fontSize: '0.84rem',
+      fontWeight: 500,
+      marginBottom: '10px',
+      textAlign: 'left'
+    }
+  }, "\u26A0\uFE0F ", errorMsg), /*#__PURE__*/React.createElement("div", {
     className: "atri-btn-row"
   }, /*#__PURE__*/React.createElement("button", {
     type: "submit",

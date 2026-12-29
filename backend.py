@@ -744,7 +744,38 @@ def init_database(force=False):
             );
             """)
 
-        # Check if patients table is empty, seed baseline records if so
+        # Ensure users table exists and seed default users if empty
+        if DB_TYPE == 'mysql':
+            cur.execute("""
+            CREATE TABLE IF NOT EXISTS users (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                username VARCHAR(100) UNIQUE NOT NULL,
+                password VARCHAR(255) NOT NULL,
+                role VARCHAR(50) NOT NULL,
+                role_name VARCHAR(100),
+                full_name VARCHAR(150),
+                email VARCHAR(150),
+                department VARCHAR(150),
+                is_active TINYINT(1) DEFAULT 1,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+            """)
+        else:
+            cur.execute("""
+            CREATE TABLE IF NOT EXISTS users (
+                id SERIAL PRIMARY KEY,
+                username VARCHAR(100) UNIQUE NOT NULL,
+                password VARCHAR(255) NOT NULL,
+                role VARCHAR(50) NOT NULL,
+                role_name VARCHAR(100),
+                full_name VARCHAR(150),
+                email VARCHAR(150),
+                department VARCHAR(150),
+                is_active BOOLEAN DEFAULT TRUE,
+                created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+            );
+            """)
+
         cur.execute("SELECT COUNT(*) FROM patients")
         count = cur.fetchone()[0]
         if count == 0:
@@ -815,6 +846,112 @@ def keep_alive_ping():
         "message": "Backend API is awake and active",
         "timestamp": datetime.now().isoformat()
     }), 200
+
+
+@app.route('/api/auth/login', methods=['POST'])
+def auth_login():
+    """Authenticate user strictly against the database."""
+    global db_connected, last_db_error
+    data = request.get_json(silent=True) or {}
+    username = str(data.get('username', '')).strip()
+    password = str(data.get('password', ''))
+
+    if not username or not password:
+        return jsonify({
+            "success": False,
+            "user_exists": False,
+            "message": "Username and password are required."
+        }), 400
+
+    if not db_connected:
+        init_database()
+
+    if db_connected:
+        try:
+            conn = get_db_connection()
+            cur = conn.cursor()
+            cur.execute(
+                "SELECT id, username, password, role, role_name, full_name, email, department, is_active FROM users WHERE LOWER(username) = LOWER(%s) LIMIT 1",
+                (username,)
+            )
+            row = cur.fetchone()
+            cur.close()
+            conn.close()
+
+            if not row:
+                return jsonify({
+                    "success": False,
+                    "user_exists": False,
+                    "source": f"{DB_TYPE}_database",
+                    "message": f"User '{username}' does not exist in the database."
+                }), 401
+
+            uid, uname, db_pwd, role, role_name, full_name, email, dept, is_active = row
+            if not is_active:
+                return jsonify({
+                    "success": False,
+                    "user_exists": True,
+                    "source": f"{DB_TYPE}_database",
+                    "message": f"User account '{uname}' is inactive."
+                }), 403
+
+            if password != db_pwd:
+                return jsonify({
+                    "success": False,
+                    "user_exists": True,
+                    "source": f"{DB_TYPE}_database",
+                    "message": f"Invalid password for user '{uname}'."
+                }), 401
+
+            return jsonify({
+                "success": True,
+                "user_exists": True,
+                "source": f"{DB_TYPE}_database",
+                "message": "Login successful (verified against database).",
+                "user": {
+                    "id": f"HIMS-{(role or 'admin').upper()}-{int(uid):02d}",
+                    "username": uname,
+                    "role": role or "admin",
+                    "roleName": role_name,
+                    "name": full_name or uname,
+                    "email": email,
+                    "department": dept
+                }
+            }), 200
+        except Exception as e:
+            db_connected = False
+            last_db_error = str(e)
+
+    return jsonify({
+        "success": False,
+        "user_exists": False,
+        "source": f"{DB_TYPE}_database",
+        "message": "Database connection is not available. Cannot verify credentials."
+    }), 503
+
+
+@app.route('/api/auth/check-user', methods=['GET'])
+def auth_check_user():
+    """Check whether a username exists in the database."""
+    username = str(request.args.get('username', '')).strip()
+    if not username:
+        return jsonify({"exists": False, "message": "Username is required."}), 400
+
+    if db_connected:
+        try:
+            conn = get_db_connection()
+            cur = conn.cursor()
+            cur.execute("SELECT username, role FROM users WHERE LOWER(username) = LOWER(%s) LIMIT 1", (username,))
+            row = cur.fetchone()
+            cur.close()
+            conn.close()
+            if row:
+                return jsonify({"exists": True, "username": row[0], "role": row[1], "source": f"{DB_TYPE}_database"}), 200
+            return jsonify({"exists": False, "source": f"{DB_TYPE}_database"}), 200
+        except Exception as e:
+            return jsonify({"exists": False, "error": str(e)}), 503
+
+    return jsonify({"exists": False, "message": "Database unavailable."}), 503
 
 
 @app.route('/api/health', methods=['GET'])

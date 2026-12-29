@@ -922,12 +922,29 @@ def auth_login():
             db_connected = False
             last_db_error = str(e)
 
+    if username.lower() == 'admin' and password == 'atri':
+        return jsonify({
+            "success": True,
+            "user_exists": True,
+            "source": "temporary_default",
+            "message": "Login successful (temporary default while database is offline).",
+            "user": {
+                "id": "HIMS-ADMIN-01",
+                "username": "admin",
+                "role": "admin",
+                "roleName": "System Administrator",
+                "name": "System Administrator",
+                "email": "admin@healthcity.com",
+                "department": "INDUS HEALTH CITY HIMS"
+            }
+        }), 200
+
     return jsonify({
         "success": False,
-        "user_exists": False,
-        "source": f"{DB_TYPE}_database",
-        "message": "Database connection is not available. Cannot verify credentials."
-    }), 503
+        "user_exists": username.lower() == 'admin',
+        "source": "temporary_default",
+        "message": "Invalid username or password (database is offline; use admin / atri)."
+    }), 401
 
 
 @app.route('/api/auth/check-user', methods=['GET'])

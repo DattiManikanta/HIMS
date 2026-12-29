@@ -75,8 +75,8 @@ const ROLES = [
 
 export function LoginPage({ onLogin }) {
   const [selectedRole, setSelectedRole] = useState('admin');
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
+  const [username, setUsername] = useState('admin');
+  const [password, setPassword] = useState('atri');
   const [showPassword, setShowPassword] = useState(false);
   const [showForgotMsg, setShowForgotMsg] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -85,6 +85,8 @@ export function LoginPage({ onLogin }) {
   const selectRole = (role) => {
     if (!role) return;
     setSelectedRole(role.id);
+    setUsername(role.user);
+    setPassword(role.pass || 'atri');
     setErrorMsg('');
   };
 

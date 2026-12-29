@@ -34,70 +34,86 @@ public class AuthController {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(resp);
         }
 
+        // 1. Try MySQL Database first
         try (Connection conn = dataSource.getConnection()) {
-            if (!conn.isValid(3)) {
-                resp.put("success", false);
-                resp.put("user_exists", false);
-                resp.put("message", "Database connection is not available.");
-                return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(resp);
-            }
+            if (conn.isValid(3)) {
+                String query = "SELECT id, username, password, role, role_name, full_name, email, department, is_active FROM users WHERE LOWER(username) = LOWER(?) LIMIT 1";
+                try (PreparedStatement ps = conn.prepareStatement(query)) {
+                    ps.setString(1, username);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (!rs.next()) {
+                            resp.put("success", false);
+                            resp.put("user_exists", false);
+                            resp.put("source", "mysql_database");
+                            resp.put("message", "Invalid username or password. User not found in database.");
+                            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(resp);
+                        }
 
-            String query = "SELECT id, username, password, role, role_name, full_name, email, department, is_active FROM users WHERE LOWER(username) = LOWER(?) LIMIT 1";
-            try (PreparedStatement ps = conn.prepareStatement(query)) {
-                ps.setString(1, username);
-                try (ResultSet rs = ps.executeQuery()) {
-                    if (!rs.next()) {
-                        resp.put("success", false);
-                        resp.put("user_exists", false);
-                        resp.put("source", "mysql_database");
-                        resp.put("message", "Invalid username or password. User not found in database.");
-                        return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(resp);
-                    }
+                        boolean isActive = rs.getInt("is_active") == 1;
+                        if (!isActive) {
+                            resp.put("success", false);
+                            resp.put("user_exists", true);
+                            resp.put("source", "mysql_database");
+                            resp.put("message", "User account '" + username + "' is inactive.");
+                            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(resp);
+                        }
 
-                    boolean isActive = rs.getInt("is_active") == 1;
-                    if (!isActive) {
-                        resp.put("success", false);
+                        String dbPassword = rs.getString("password");
+                        if (dbPassword == null || !password.equals(dbPassword)) {
+                            resp.put("success", false);
+                            resp.put("user_exists", true);
+                            resp.put("source", "mysql_database");
+                            resp.put("message", "Invalid username or password.");
+                            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(resp);
+                        }
+
+                        String dbRole = rs.getString("role") != null ? rs.getString("role") : "admin";
+                        Map<String, Object> userObj = new LinkedHashMap<>();
+                        userObj.put("id", "HIMS-" + dbRole.toUpperCase() + "-" + String.format("%02d", rs.getInt("id")));
+                        userObj.put("username", rs.getString("username"));
+                        userObj.put("role", dbRole);
+                        userObj.put("roleName", rs.getString("role_name"));
+                        userObj.put("name", rs.getString("full_name") != null ? rs.getString("full_name") : rs.getString("username"));
+                        userObj.put("email", rs.getString("email"));
+                        userObj.put("department", rs.getString("department"));
+
+                        resp.put("success", true);
                         resp.put("user_exists", true);
                         resp.put("source", "mysql_database");
-                        resp.put("message", "User account '" + username + "' is inactive.");
-                        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(resp);
+                        resp.put("message", "Login successful.");
+                        resp.put("user", userObj);
+                        return ResponseEntity.ok(resp);
                     }
-
-                    String dbPassword = rs.getString("password");
-                    if (dbPassword == null || !password.equals(dbPassword)) {
-                        resp.put("success", false);
-                        resp.put("user_exists", true);
-                        resp.put("source", "mysql_database");
-                        resp.put("message", "Invalid username or password.");
-                        return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(resp);
-                    }
-
-                    String dbRole = rs.getString("role") != null ? rs.getString("role") : "admin";
-                    Map<String, Object> userObj = new LinkedHashMap<>();
-                    userObj.put("id", "HIMS-" + dbRole.toUpperCase() + "-" + String.format("%02d", rs.getInt("id")));
-                    userObj.put("username", rs.getString("username"));
-                    userObj.put("role", dbRole);
-                    userObj.put("roleName", rs.getString("role_name"));
-                    userObj.put("name", rs.getString("full_name") != null ? rs.getString("full_name") : rs.getString("username"));
-                    userObj.put("email", rs.getString("email"));
-                    userObj.put("department", rs.getString("department"));
-
-                    resp.put("success", true);
-                    resp.put("user_exists", true);
-                    resp.put("source", "mysql_database");
-                    resp.put("message", "Login successful.");
-                    resp.put("user", userObj);
-                    return ResponseEntity.ok(resp);
                 }
             }
         } catch (Exception e) {
-            logger.error("Database error during login: {}", e.getMessage());
-            resp.put("success", false);
-            resp.put("user_exists", false);
-            resp.put("source", "mysql_database");
-            resp.put("message", "Database error: " + e.getMessage());
-            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(resp);
+            logger.warn("Database unavailable during login, checking temporary default admin credentials: {}", e.getMessage());
         }
+
+        // 2. Temporary default fallback while database is offline (admin / atri)
+        if ("admin".equalsIgnoreCase(username) && "atri".equals(password)) {
+            Map<String, Object> userObj = new LinkedHashMap<>();
+            userObj.put("id", "HIMS-ADMIN-01");
+            userObj.put("username", "admin");
+            userObj.put("role", "admin");
+            userObj.put("roleName", "System Administrator");
+            userObj.put("name", "System Administrator");
+            userObj.put("email", "admin@healthcity.com");
+            userObj.put("department", "INDUS HEALTH CITY HIMS");
+
+            resp.put("success", true);
+            resp.put("user_exists", true);
+            resp.put("source", "temporary_default");
+            resp.put("message", "Login successful (temporary default while database is offline).");
+            resp.put("user", userObj);
+            return ResponseEntity.ok(resp);
+        }
+
+        resp.put("success", false);
+        resp.put("user_exists", "admin".equalsIgnoreCase(username));
+        resp.put("source", "temporary_default");
+        resp.put("message", "Invalid username or password (database is offline; use admin / atri).");
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(resp);
     }
 
     @GetMapping("/check-user")
@@ -128,14 +144,16 @@ public class AuthController {
                     }
                 }
             }
-        } catch (Exception e) {
-            resp.put("exists", false);
-            resp.put("error", e.getMessage());
-            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(resp);
+        } catch (Exception ignored) {
         }
 
-        resp.put("exists", false);
-        resp.put("message", "Database unavailable.");
-        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(resp);
+        boolean isDefaultAdmin = "admin".equalsIgnoreCase(cleanUser);
+        resp.put("exists", isDefaultAdmin);
+        if (isDefaultAdmin) {
+            resp.put("username", "admin");
+            resp.put("role", "admin");
+        }
+        resp.put("source", "temporary_default");
+        return ResponseEntity.ok(resp);
     }
 }
